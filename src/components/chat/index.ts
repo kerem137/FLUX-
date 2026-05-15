@@ -1,0 +1,12 @@
+export { ChatSidebar } from './ChatSidebar';
+export { ChatArea } from './ChatArea';
+export { WelcomeScreen } from './WelcomeScreen';
+export { GroupHeader } from './GroupHeader';
+export { MessageBubble } from './MessageBubble';
+export { MessageInput } from './MessageInput';
+export { TypingIndicator } from './TypingIndicator';
+export { ProfileModal } from './ProfileModal';
+export { GroupSettingsModal } from './GroupSettingsModal';
+export { SystemMessage } from './SystemMessage';
+export { ConnectionStatusBar } from './ConnectionStatusBar';
+export type { SystemMessageType } from './SystemMessage';

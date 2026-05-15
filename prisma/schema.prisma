@@ -1,0 +1,229 @@
+// =============================================
+// FLUX Database Schema - Prisma
+// High-Performance with Optimized Indexes
+// =============================================
+
+generator client {
+  provider        = "prisma-client-js"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ===== User Model =====
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  username    String   @unique @db.VarChar(50)
+  displayName String?  @map("display_name") @db.VarChar(100)
+  email       String?  @db.VarChar(255)
+  avatarUrl   String?  @map("avatar_url") @db.Text
+  bio         String?  @db.VarChar(500)
+  lastSeen    DateTime @default(now()) @map("last_seen") @db.Timestamptz(6)
+  isOnline    Boolean  @default(false) @map("is_online")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  ownedGroups       Group[]           @relation("GroupCreator")
+  memberships       GroupMember[]
+  messages          Message[]         @relation("MessageSender")
+  reactions         MessageReaction[]
+  messageReads      MessageRead[]
+  joinRequests      JoinRequest[]
+  notifications     Notification[]
+  settings          UserSettings?
+
+  // Composite indexes for high-performance queries
+  @@index([username])
+  @@index([isOnline])
+  @@index([lastSeen(sort: Desc)])
+  @@map("users")
+}
+
+// ===== User Settings =====
+model UserSettings {
+  id                   String  @id @default(uuid()) @db.Uuid
+  userId               String  @unique @map("user_id") @db.Uuid
+  notificationsEnabled Boolean @default(true) @map("notifications_enabled")
+  notificationSound    Boolean @default(true) @map("notification_sound")
+  desktopNotifications Boolean @default(true) @map("desktop_notifications")
+  theme                String  @default("dark") @db.VarChar(20)
+  language             String  @default("tr") @db.VarChar(10)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_settings")
+}
+
+// ===== Group Model =====
+model Group {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  avatarUrl   String?  @map("avatar_url") @db.Text
+  inviteCode  String   @unique @map("invite_code") @db.VarChar(20)
+  theme       String   @default("default") @db.VarChar(30)
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  creator      User          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  members      GroupMember[]
+  messages     Message[]
+  joinRequests JoinRequest[]
+
+  // Indexes
+  @@index([inviteCode])
+  @@index([createdById])
+  @@index([createdAt(sort: Desc)])
+  @@map("groups")
+}
+
+// ===== Group Member =====
+model GroupMember {
+  id         String    @id @default(uuid()) @db.Uuid
+  groupId    String    @map("group_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  role       String    @default("member") @db.VarChar(20)
+  isPinned   Boolean   @default(false) @map("is_pinned")
+  isMuted    Boolean   @default(false) @map("is_muted")
+  lastReadAt DateTime? @map("last_read_at") @db.Timestamptz(6)
+  joinedAt   DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Critical N+1 prevention indexes
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+  @@index([userId, isPinned(sort: Desc), joinedAt(sort: Desc)])
+  @@map("group_members")
+}
+
+// ===== Join Request =====
+model JoinRequest {
+  id        String   @id @default(uuid()) @db.Uuid
+  groupId   String   @map("group_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  status    String   @default("pending") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId, status])
+  @@index([groupId, status])
+  @@index([userId])
+  @@map("join_requests")
+}
+
+// ===== Message Model - Optimized for Chat =====
+model Message {
+  id        String   @id @default(uuid()) @db.Uuid
+  groupId   String   @map("group_id") @db.Uuid
+  senderId  String   @map("sender_id") @db.Uuid
+  content   String?  @db.Text
+  type      String   @default("text") @db.VarChar(20)
+  mediaUrl  String?  @map("media_url") @db.Text
+  replyToId String?  @map("reply_to") @db.Uuid
+  isEdited  Boolean  @default(false) @map("is_edited")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  clientId  String?  @map("client_id") @db.VarChar(50) // Offline sync dedup
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  group     Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sender    User              @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo   Message?          @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[]         @relation("MessageReplies")
+  reactions MessageReaction[]
+  reads     MessageRead[]
+
+  // CRITICAL: High-performance indexes
+  @@index([groupId, createdAt(sort: Desc)])
+  @@index([groupId, isDeleted, createdAt(sort: Desc)])
+  @@index([senderId, createdAt(sort: Desc)])
+  @@index([clientId])
+  @@index([replyToId])
+  @@map("messages")
+}
+
+// ===== Message Reaction =====
+model MessageReaction {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String   @db.VarChar(10)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+  @@map("message_reactions")
+}
+
+// ===== Message Read =====
+model MessageRead {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  readAt    DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@index([userId, readAt(sort: Desc)])
+  @@map("message_reads")
+}
+
+// ===== Notification =====
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  type      String   @db.VarChar(50)
+  title     String   @db.VarChar(200)
+  body      String?  @db.Text
+  data      Json?    @db.JsonB
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ===== Offline Message Queue =====
+model OfflineMessageQueue {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  groupId     String    @map("group_id") @db.Uuid
+  clientId    String    @unique @map("client_id") @db.VarChar(50)
+  content     String?   @db.Text
+  type        String    @default("text") @db.VarChar(20)
+  mediaUrl    String?   @map("media_url") @db.Text
+  replyToId   String?   @map("reply_to") @db.Uuid
+  status      String    @default("pending") @db.VarChar(20)
+  retryCount  Int       @default(0) @map("retry_count")
+  error       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("offline_message_queue")
+}
+
